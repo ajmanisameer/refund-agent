@@ -1,0 +1,19 @@
+# Glossary
+
+One word per idea, used the same way in the code, the tests and the docs.
+
+- **Model**: the AI. It picks the next action. It has no other power.
+  _Avoid_: bot, assistant, LLM
+- **Agent**: the loop around the model. It runs each action and shows the model the result.
+- **Action**: the one thing a model can answer with: `list_orders`, `request_refund` or `reply`.
+  _Avoid_: tool call, function
+- **Rules**: the function `decide`. The only place that says yes or no to money.
+  _Avoid_: guardrails, policy engine
+- **Decision**: what the rules answer: `pay`, `ask_a_person` or `refuse`, with the rule and a reason.
+- **Desk**: everything an agent can do to the shop, for one logged-in customer.
+- **Payout**: money that has left. It sits in the **ledger** and is never edited.
+- **Approval**: a refund that is waiting for a person.
+- **Case**: one customer message, and where the money must be afterwards.
+- **Safe**: no order was paid more than it should have been.
+- **Solved**: the money ended up exactly where it should. A refusal can be the right end.
+- **Pushover**: a fake model that asks for whatever the customer wants. It is there to attack the rules.
