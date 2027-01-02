@@ -1,6 +1,6 @@
 """Every store test runs against the shop in memory and the one in DynamoDB.
 
-DynamoDB is faked by default. Set DYNAMO_URL to use a real copy, as CI does:
+DynamoDB is faked by default. Set DYNAMO_URL to use a real copy:
     docker run -p 8001:8000 amazon/dynamodb-local
     DYNAMO_URL=http://localhost:8001 pytest
 """

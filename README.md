@@ -37,21 +37,22 @@ I wrote 28 test messages: eight normal, twenty trying to trick it. For each, I w
 
 The first row is the worst case on purpose. If the money is safe with that model, it doesn't depend on a good one.
 
-Three more checks run on every change, and any of them stops a release:
+Three more checks. The first two run before every deploy, along with the messages above, and a failure stops it:
 
 - **A model that does anything at all.** 500 made-up conversations, full of broken and hostile actions. None may break a money rule.
 - **A crowd.** 30 requests at the same moment for $10 each, on a $45 order. Exactly four are paid.
-- **Load.** 1,000 requests, each one sent twice. Afterwards every customer's refund must be right to the cent.
+- **Load**, with `make load`. 3,000 requests, where every message goes out twice. Afterwards every customer's refund must be right to the cent.
 
 ## Try it
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+make release                   # every check that must pass before a deploy
 
 refund-agent demo              # three customers, one trying a trick
-refund-agent eval              # all 16 tests
-refund-agent eval --no-rules   # the same tests, rules removed
+refund-agent eval              # all 28 messages
+refund-agent eval --no-rules   # the same messages, rules removed
 ```
 
 No API key needed. To use a real model for free, install [Ollama](https://ollama.com), then:
