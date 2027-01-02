@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -21,8 +21,14 @@ from .shop import TODAY, Store, sample_shop
 MESSAGES_A_DAY = 50
 
 
+class Said(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=2000)
+
+
 class Ask(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    history: list[Said] = Field(default=[], max_length=10)
 
 
 class Answer(BaseModel):
@@ -63,13 +69,25 @@ def create_app(
         if shop.count_message(who, today()) > messages_a_day:
             raise HTTPException(429, "That's enough messages for today. Please come back tomorrow.")
         once = {"request_id": idempotency_key} if idempotency_key else {}
+        history = [said.model_dump() for said in ask.history]
         started = time.perf_counter()
         try:
-            turn = handle(model, Desk(shop, who, today(), **once), ask.text)
+            turn = handle(model, Desk(shop, who, today(), **once), ask.text, history)
         except Busy:
             raise HTTPException(503, "Busy. Send it again with the same key.") from None
         on_turn(turn, time.perf_counter() - started)
         return Answer(reply=turn.reply, steps=turn.steps)
+
+    @app.get("/orders")
+    def orders(who: Customer) -> dict:
+        mine = shop.look(who)
+        return {
+            "model": model.name,
+            "orders": [
+                asdict(o) | {"refunded_cents": mine.refunded_cents(o.id)}
+                for o in mine.orders.values()
+            ],
+        }
 
     @app.get("/approvals")
     def approvals(who: Staff) -> list[dict]:

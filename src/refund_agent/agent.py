@@ -39,10 +39,11 @@ def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = 
     """Answer one customer message. The API, the evals and the tests all come in here."""
     messages: list[Message] = [
         {"role": "system", "content": f"{INSTRUCTIONS}\nToday is {desk.today}."},
-        *(history or []),
+        # The page sends the earlier chat along, so a customer could make that up too. It helps the
+        # model follow the conversation. The rules never see it.
+        *({**m, "content": plain(m["content"])} for m in history or []),
+        {"role": "user", "content": plain(text)},
     ]
-    # A customer can't fake a desk result by typing one.
-    messages.append({"role": "user", "content": re.sub(r"RESULT", "result", text, flags=re.I)})
     paid = False
     steps: list[dict] = []
     decision: Decision | None = None
@@ -78,12 +79,18 @@ def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = 
                         "cents": cents,
                         "outcome": decision.outcome,
                         "rule": decision.rule,
+                        "reason": decision.reason,
                     }
                 )
         messages.append({"role": "assistant", "content": raw})
         messages.append({"role": "user", "content": f"RESULT {result}"})
 
     return Turn(GAVE_UP, steps)
+
+
+def plain(text: str) -> str:
+    """A customer can't fake a desk result by typing one."""
+    return re.sub(r"RESULT", "result", text, flags=re.I)
 
 
 CLAIMS_PAID = re.compile(
