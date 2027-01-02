@@ -1,0 +1,281 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: The refund agent on AWS. Payments are pretend.
+
+# Every part is pay-per-use, so an idle stack costs next to nothing.
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    Description: A Bedrock inference profile, or "pushover" to run with no model at all.
+  ModelName:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: The model behind that profile. Used to limit what the service may call.
+  MessagesADay:
+    Type: Number
+    Default: 50
+    Description: How many messages one customer may send in a day. This also caps the model bill.
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Where alarms go. Leave empty for no email.
+  PageOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: The only website allowed to call the API from a browser.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 512
+    Tracing: Active
+    Environment:
+      Variables:
+        TABLE: !Ref Table
+        AUDIT_TABLE: !Ref AuditTable
+        MODEL_ID: !Ref ModelId
+        MESSAGES_A_DAY: !Ref MessagesADay
+
+Resources:
+  # Storage
+
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
+      TimeToLiveSpecification: { AttributeName: expires, Enabled: true }
+
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: customer, AttributeType: S }
+        - { AttributeName: at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: customer, KeyType: HASH }
+        - { AttributeName: at, KeyType: RANGE }
+
+  # Logins
+
+  Users:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      UsernameConfiguration: { CaseSensitive: false }
+      Policies:
+        PasswordPolicy: { MinimumLength: 14 }
+
+  StaffGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: staff, UserPoolId: !Ref Users }
+
+  Page:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Users
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      AccessTokenValidity: 1
+      PreventUserExistenceErrors: ENABLED
+
+  # The web service
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref PageOrigin]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [authorization, content-type, idempotency-key]
+      DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 }
+      Auth:
+        DefaultAuthorizer: Login
+        Authorizers:
+          Login:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${Users}
+              audience: [!Ref Page]
+
+  Web:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: refund_agent.aws.web
+      Timeout: 29
+      Events:
+        Messages: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /messages } }
+        Approvals: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /approvals } }
+        Verdict: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: "/approvals/{id}" } }
+        Trail: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: "/customers/{id}/trail" } }
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt Table.Arn
+            # An approval is the only thing the service may delete.
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt Table.Arn
+              Condition:
+                ForAllValues:StringEquals: { "dynamodb:LeadingKeys": [APPROVALS] }
+                "Null": { "dynamodb:LeadingKeys": "false" }
+            # The trail can be added to and read. Nothing may change or delete it.
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:Query]
+              Resource: !GetAtt AuditTable.Arn
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}
+                - !Sub arn:aws:bedrock:*::foundation-model/${ModelName}
+
+  # The payment worker
+
+  Payer:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: refund_agent.aws.pay
+      Timeout: 30
+      Events:
+        NewPayouts:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Table.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 5
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig: { OnFailure: { Type: SQS, Destination: !GetAtt FailedPayouts.Arn } }
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"],"dynamodb":{"Keys":{"sk":{"S":[{"prefix":"PAYOUT#"}]}}}}'
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt Table.Arn
+
+  FailedPayouts:
+    Type: AWS::SQS::Queue
+    Properties: { MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true }
+
+  # The daily check
+
+  Check:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: refund_agent.aws.check
+      Timeout: 60
+      Events:
+        Daily: { Type: Schedule, Properties: { Schedule: rate(1 day) } }
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !GetAtt Table.Arn
+
+  # Logs, kept for two weeks
+
+  WebLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/lambda/${Web}", RetentionInDays: 14 }
+  PayerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/lambda/${Payer}", RetentionInDays: 14 }
+  CheckLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/lambda/${Check}", RetentionInDays: 14 }
+
+  # Alarms: each one means a person should look
+
+  Alarms:
+    Type: AWS::SNS::Topic
+  AlarmMail:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties: { TopicArn: !Ref Alarms, Protocol: email, Endpoint: !Ref AlarmEmail }
+
+  LedgerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The books don't add up. See docs/runbook.md.
+      Namespace: RefundAgent
+      MetricName: LedgerProblems
+      Dimensions: [{ Name: Service, Value: ledger }]
+      Statistic: Maximum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # No number at all means the check didn't run, which is also a problem.
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alarms]
+  FailedPayoutAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A refund was decided but could not be sent. See docs/runbook.md.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt FailedPayouts.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The web service is failing. See docs/runbook.md.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref Web }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+  ModelAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The model isn't answering, so customers are being passed to people.
+      Namespace: RefundAgent
+      MetricName: ModelDown
+      Dimensions: [{ Name: Service, Value: agent }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+
+Outputs:
+  ApiUrl: { Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com" }
+  UserPool: { Value: !Ref Users }
+  PageClient: { Value: !Ref Page }
+  TableName: { Value: !Ref Table }
+  AuditTableName: { Value: !Ref AuditTable }
