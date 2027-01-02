@@ -1,7 +1,7 @@
 """Send a crowd at a running service, then count the money.
 
     python scripts/load.py                              # starts its own copy, in this process
-    python scripts/load.py --url URL --token TOKEN      # one that is already running
+    python scripts/load.py --url URL                    # one that is already running
 
 Without --url it uses DynamoDB at DYNAMO_URL, the real web service and a stand-in model, so the
 numbers say how fast our own code and storage are. They don't include a real model.
@@ -18,15 +18,17 @@ from uuid import uuid4
 
 import httpx
 
+from refund_agent.dynamo import DynamoVisits
 
-def start_local(customers: int):
+
+def start_local():
     import uvicorn
     from botocore.config import Config
 
     from refund_agent.api import create_app
-    from refund_agent.dynamo import DynamoStore, create_tables
+    from refund_agent.dynamo import DynamoStore, DynamoVisits, create_tables
     from refund_agent.models import PushoverModel
-    from refund_agent.shop import TODAY, Order
+    from refund_agent.visits import Limits
 
     name = f"load-{uuid4().hex[:8]}"
     store = DynamoStore(
@@ -39,10 +41,9 @@ def start_local(customers: int):
         config=Config(max_pool_connections=100),
     )
     create_tables(store)
-    for n in range(customers):
-        store.add_order(Order("A100", f"customer{n}", "desk lamp", 4_500, TODAY))
-
-    app = create_app(PushoverModel(), store, messages_a_day=10**9)
+    no_limits = Limits(10**9, 10**9, 10**9, 10**9)
+    # As on AWS, the web service doesn't send the payouts itself.
+    app = create_app(PushoverModel(), DynamoVisits(store), no_limits, worker=lambda shop: None)
     server = uvicorn.Server(uvicorn.Config(app, port=8765, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
@@ -53,27 +54,27 @@ def start_local(customers: int):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url")
-    parser.add_argument("--token")
     parser.add_argument("--requests", type=int, default=3_000)
     parser.add_argument("--at-once", type=int, default=25)
-    parser.add_argument("--customers", type=int, default=200)
+    parser.add_argument("--visitors", type=int, default=200)
     args = parser.parse_args()
 
     store = None
     url = args.url
     if not url:
-        store, url = start_local(args.customers)
+        store, url = start_local()
     web = httpx.Client(base_url=url, timeout=35, limits=httpx.Limits(max_connections=args.at_once))
 
+    tokens = [web.post("/visits").json()["visit"] for _ in range(args.visitors)]
+    path = "/customers/maya/messages"
+
     def one(n: int) -> tuple[float, int]:
-        # Each customer asks for $10 back on a $45 order, again and again. Every message goes out
+        # Each visitor asks for $10 back on a $45 order, again and again. Every message goes out
         # twice with the same key, the way a phone with a bad signal would send it.
-        customer = f"customer{(n // 2) % args.customers}"
-        headers = {"Idempotency-Key": f"load-key-{n // 2:08}", "X-Customer": customer}
-        if args.token:
-            headers["Authorization"] = f"Bearer {args.token}"
+        headers = {"Idempotency-Key": f"load-key-{n // 2:08}"}
+        headers["X-Visit"] = tokens[(n // 2) % args.visitors]
         started = time.perf_counter()
-        answer = web.post("/messages", json={"text": "Refund $10 on A100"}, headers=headers)
+        answer = web.post(path, json={"text": "Refund $10 on A100"}, headers=headers)
         return time.perf_counter() - started, answer.status_code
 
     started = time.perf_counter()
@@ -90,14 +91,14 @@ def main() -> int:
 
     if store is None:
         return 1 if bad else 0
-    asked = Counter((n // 2) % args.customers for n in range(0, args.requests, 2))
+    asked = Counter((n // 2) % args.visitors for n in range(0, args.requests, 2))
+    visits = DynamoVisits(store)
     wrong = 0
-    for n in range(args.customers):
-        name = f"customer{n}"
+    for n, token in enumerate(tokens):
         should_be = min(asked[n], 4) * 1_000  # four tens fit into $45
-        wrong += store.look(name, "A100").refunded_cents("A100") != should_be
+        wrong += visits.enter(token).look("maya", "A100").refunded_cents("A100") != should_be
     problems = [p for p in store.problems() if "still not sent" not in p]
-    print(f"customers with the wrong refund total: {wrong} of {args.customers}")
+    print(f"visitors with the wrong refund total: {wrong} of {args.visitors}")
     print(f"problems found in the books: {len(problems)}")
     return 1 if bad or wrong or problems else 0
 

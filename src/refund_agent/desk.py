@@ -1,6 +1,6 @@
 """The refund desk: everything the agent is able to do to the shop.
 
-The customer is set when the desk is opened, from the login. The model never supplies it.
+The customer is set when the desk is opened, by the page. The model never supplies it.
 """
 
 import random

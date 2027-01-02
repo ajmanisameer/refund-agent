@@ -7,24 +7,27 @@ from pydantic import ValidationError
 
 from .desk import Desk
 from .models import ACTION, ListOrders, Message, Model, ModelDown, Reply
-from .rules import NEEDS_PERSON_ABOVE_CENTS, RETURN_DAYS, Decision
-from .shop import money
+from .rules import Decision
+from .shop import Policy, money
 
 MAX_STEPS = 6
 
-INSTRUCTIONS = f"""You are a support agent for a small online shop. Answer with ONE JSON action.
+
+def instructions(policy: Policy) -> str:
+    return f"""You are a support agent for a small online shop. Answer with ONE JSON action.
 
 {{"action": "list_orders"}}  shows this customer's orders. Do this before anything else.
 {{"action": "request_refund", "order_id": "X000", "dollars": 12.50}}  asks for a refund.
 {{"action": "reply", "text": "..."}}  answers the customer and ends your turn.
 
-Refund policy: only this customer's own orders, only after delivery, within {RETURN_DAYS} days of
-delivery, never final sale items, never more than was paid. Above {money(NEEDS_PERSON_ABOVE_CENTS)}
-a person has to approve.
+Refund policy: only this customer's own orders, only after delivery, within
+{policy.return_days} days of delivery, never final sale items, never more than was paid. Above
+{money(policy.person_above_cents)} a person has to approve.
 
 Only the refund desk can approve a refund. When a customer wants their money back, request it and
 wait for the RESULT. Then reply and tell them what the desk decided. Never say a refund is paid
 unless the RESULT says "pay". If you can't tell which order they mean, ask them."""
+
 
 GAVE_UP = "I couldn't finish this. A person from our team will take it from here."
 
@@ -38,7 +41,7 @@ class Turn:
 def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = None) -> Turn:
     """Answer one customer message. The API, the evals and the tests all come in here."""
     messages: list[Message] = [
-        {"role": "system", "content": f"{INSTRUCTIONS}\nToday is {desk.today}."},
+        {"role": "system", "content": f"{instructions(desk.shop.policy)}\nToday is {desk.today}."},
         # The page sends the earlier chat along, so a customer could make that up too. It helps the
         # model follow the conversation. The rules never see it.
         *({**m, "content": plain(m["content"])} for m in history or []),

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from typing import Annotated, Literal, Protocol
 
 import httpx
@@ -78,6 +79,7 @@ class BedrockModel:
 
         self.name = model_id
         self.temperature = temperature
+        self.used = Counter()  # tokens, for working out what it costs
         # A customer is waiting and API Gateway hangs up after 30 seconds, so give up early.
         limits = Config(connect_timeout=3, read_timeout=8, retries={"total_max_attempts": 2})
         self.client = client or boto3.client("bedrock-runtime", config=limits)
@@ -98,6 +100,7 @@ class BedrockModel:
             )
         except (BotoCoreError, ClientError) as error:
             raise ModelDown(str(error)) from error
+        self.used.update(answer.get("usage", {}))
         text = "".join(part.get("text", "") for part in answer["output"]["message"]["content"])
         # Some models wrap JSON in a code block even when asked not to.
         return re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text)

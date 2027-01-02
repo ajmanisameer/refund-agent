@@ -6,6 +6,7 @@ DynamoDB is faked by default. Set DYNAMO_URL to use a real copy:
 """
 
 import os
+import time
 from uuid import uuid4
 
 import pytest
@@ -25,6 +26,8 @@ def filled(**options) -> DynamoStore:
     name = f"test-{uuid4().hex[:8]}"
     store = DynamoStore(name, f"{name}-audit", **FAKE_LOGIN, **options)
     create_tables(store)
+    store = store.at("visit", int(time.time()) + 3600)
+    store.db.put_item(**store._new("visit", "VISIT", {"breaks": False})["Put"])
     for order in sample_shop().orders.values():
         store.add_order(order)
     return store

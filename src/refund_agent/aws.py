@@ -1,19 +1,19 @@
-"""The three Lambda functions: the web service, the payment worker and the daily check."""
+"""The three Lambda functions: the web service, the payment worker and the hourly check."""
 
 import json
 import os
-import re
 import time
 from datetime import UTC, date, datetime
 from functools import cache
 
-from fastapi import HTTPException, Request
 from mangum import Mangum
 
 from .agent import Turn
 from .api import create_app
-from .dynamo import DynamoStore, PretendProvider
+from .dynamo import DynamoStore, DynamoVisits
 from .models import BedrockModel, PushoverModel
+from .payments import send
+from .visits import Limits
 
 
 @cache
@@ -23,27 +23,6 @@ def store() -> DynamoStore:
 
 def today() -> date:
     return datetime.now(UTC).date()
-
-
-# API Gateway checks the login token before this code runs, and passes on what the token says.
-def _login(request: Request) -> dict:
-    context = request.scope.get("aws.event", {}).get("requestContext", {})
-    claims = context.get("authorizer", {}).get("jwt", {}).get("claims", {})
-    if not claims.get("username"):
-        raise HTTPException(401, "Please log in.")
-    return claims
-
-
-def customer(request: Request) -> str:
-    return _login(request)["username"]
-
-
-def staff(request: Request) -> str:
-    claims = _login(request)
-    # API Gateway turns the list of groups into text like "[staff finance]".
-    if "staff" not in re.findall(r"[\w-]+", str(claims.get("cognito:groups", ""))):
-        raise HTTPException(403, "Only staff can do this.")
-    return claims["username"]
 
 
 def measure(dimension: str, value: str, **numbers: float) -> None:
@@ -79,8 +58,10 @@ def on_turn(turn: Turn, seconds: float) -> None:
 def _web() -> Mangum:
     name = os.environ["MODEL_ID"]
     model = PushoverModel() if name == "pushover" else BedrockModel(name)
-    limit = int(os.environ["MESSAGES_A_DAY"])
-    return Mangum(create_app(model, store(), customer, staff, today, on_turn, limit), "off")
+    limits = Limits(**json.loads(os.environ.get("LIMITS", "{}")))
+    # The worker does nothing here: DynamoDB calls `pay` for every new payout.
+    app = create_app(model, DynamoVisits(store()), limits, today, on_turn, lambda shop: None)
+    return Mangum(app, "off")
 
 
 def web(event: dict, context) -> dict:
@@ -89,21 +70,25 @@ def web(event: dict, context) -> dict:
 
 def pay(event: dict, context) -> dict:
     """Send new payouts to the provider. DynamoDB calls this again for any that fail."""
-    provider, failed = PretendProvider(store()), []
+    failed = []
     for record in event["Records"]:
         row = record["dynamodb"]["NewImage"]
         try:
-            payout_id, customer_id = row["id"]["S"], row["pk"]["S"].removeprefix("C#")
-            receipt = provider.send(payout_id, int(row["cents"]["N"]))
-            store().mark_sent(customer_id, payout_id, receipt)
+            visit, _, customer = row["pk"]["S"].split("#")
+            shop = store().at(visit, int(row["expires"]["N"]))
+            send(shop, customer, row["id"]["S"], int(row["cents"]["N"]))
         except Exception as error:  # one bad payout must not lose the others
-            print(json.dumps({"payout_failed": str(error)}))
+            print(json.dumps({"payout_failed": repr(error)}))
             failed.append({"itemIdentifier": record["dynamodb"]["SequenceNumber"]})
     return {"batchItemFailures": failed}
 
 
 def check(event: dict, context) -> list[str]:
     problems = store().problems()
+    if problems:
+        # A refund paid while we were reading can look wrong for a moment. Real problems stay.
+        time.sleep(3)
+        problems = [p for p in store().problems() if p in problems]
     for problem in problems:
         print(json.dumps({"ledger_problem": problem}))
     measure("Service", "ledger", LedgerProblems=len(problems))

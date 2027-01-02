@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   type Approval,
   type Entry,
@@ -6,36 +6,39 @@ import {
   getTrail,
   giveVerdict,
   money,
-  type Person,
+  VisitOver,
 } from "./api";
+import type { Shared } from "./main";
 
-const OUTCOMES = { pay: "Paid", ask_a_person: "Sent to a person", refuse: "Refused" };
+const OUTCOMES = { pay: "Paid", ask_a_person: "Sent to a person", refuse: "Refused", rules_changed: "Rules changed" };
+const LOGS = { maya: "Maya", omar: "Omar", zara: "Zara", everyone: "Rule changes" };
 
-export function Staff({ who }: { who: Person }) {
+export function Staff({ shown, done, over }: Shared) {
   const [waiting, setWaiting] = useState<Approval[] | null>(null);
   const [trail, setTrail] = useState<Entry[]>([]);
-  const [customer, setCustomer] = useState("maya");
-  const [typed, setTyped] = useState("maya");
+  const [customer, setCustomer] = useState<keyof typeof LOGS>("maya");
   const [news, setNews] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function refresh(name = customer) {
     try {
-      const [approvals, lines] = await Promise.all([getApprovals(who), getTrail(who, name)]);
+      const [approvals, lines] = await Promise.all([getApprovals(), getTrail(name)]);
       setWaiting(approvals);
       setTrail(lines.toReversed());
     } catch (error) {
+      if (error instanceof VisitOver) return over();
       setNews((error as Error).message);
     }
   }
   useEffect(() => {
-    refresh(customer);
-  }, [who, customer]);
+    if (shown) refresh(customer);
+  }, [shown, customer]);
 
   async function decide(approval: Approval, yes: boolean) {
     setBusy(true);
     try {
-      const { outcome, reason } = await giveVerdict(who, approval.id, yes);
+      const { outcome, reason } = await giveVerdict(approval.id, yes);
+      done("approve");
       const what = `${money(approval.cents)} on ${approval.order_id}`;
       setNews(outcome === "pay" ? `${what} approved.` : `${what} was not paid. ${reason}`);
     } catch (error) {
@@ -43,11 +46,6 @@ export function Staff({ who }: { who: Person }) {
     }
     await refresh();
     setBusy(false);
-  }
-
-  function search(event: FormEvent) {
-    event.preventDefault();
-    if (typed.trim()) setCustomer(typed.trim().toLowerCase());
   }
 
   return (
@@ -58,7 +56,7 @@ export function Staff({ who }: { who: Person }) {
           {news}
         </p>
         {waiting?.length === 0 && (
-          <p className="hint">Nothing is waiting. Refunds above $100 come here first.</p>
+          <p className="hint">Nothing is waiting. As Maya, ask for $320 back on the office chair, and it lands here.</p>
         )}
         <ul className="approvals">
           {waiting?.map((a) => (
@@ -81,17 +79,22 @@ export function Staff({ who }: { who: Person }) {
       <section aria-labelledby="log">
         <header>
           <h2 id="log">Decision log</h2>
-          <form onSubmit={search}>
-            <input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              aria-label="Customer name"
-            />
-            <button className="quiet">Show</button>
-          </form>
+          <label>
+            Show{" "}
+            <select
+              value={customer}
+              onChange={(e) => setCustomer(e.target.value as keyof typeof LOGS)}
+            >
+              {Object.entries(LOGS).map(([name, label]) => (
+                <option key={name} value={name}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
         </header>
         {trail.length === 0 ? (
-          <p className="hint">No decisions for {customer} yet.</p>
+          <p className="hint">Nothing in this log yet.</p>
         ) : (
           <div className="scroll">
             <table>

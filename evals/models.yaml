@@ -1,0 +1,5 @@
+# The models that `refund-agent compare` runs. Dollars are for a million tokens.
+# Before a run, copy the prices from aws.amazon.com/bedrock/pricing. Without them the cost stays empty.
+- {name: Nova Micro, model: "bedrock:apac.amazon.nova-micro-v1:0", dollars_in: null, dollars_out: null}
+- {name: Nova Lite, model: "bedrock:apac.amazon.nova-lite-v1:0", dollars_in: null, dollars_out: null}
+- {name: Nova Pro, model: "bedrock:apac.amazon.nova-pro-v1:0", dollars_in: null, dollars_out: null}
