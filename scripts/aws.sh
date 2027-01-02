@@ -1,7 +1,7 @@
 #!/bin/sh
 # Put the service on AWS, or take all of it away. Run it in AWS CloudShell, signed in as yourself.
 #
-#   scripts/aws.sh up       build and deploy, then add the sample orders
+#   scripts/aws.sh up       run every test, deploy, then add the sample orders
 #   scripts/aws.sh down     delete everything that `up` made
 #   scripts/aws.sh plan     show the account's plan and the credits left
 #
@@ -31,13 +31,16 @@ up)
         echo "Stopped. The account plan is \"$state\", not \"FREE ACTIVE\", so this could cost money." >&2
         exit 1
     fi
+    python3 -m venv .venv
+    . .venv/bin/activate
+    pip install --quiet -e ".[dev]"
+    make release
     sam build
     sam deploy --stack-name "$STACK" --region "$REGION" --resolve-s3 \
         --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
         --parameter-overrides "ModelId=$MODEL"
-    python3 -m venv .venv && .venv/bin/pip install --quiet -e ".[aws]"
     AWS_DEFAULT_REGION=$REGION TABLE=$(output TableName) AUDIT_TABLE=$(output AuditTableName) \
-        .venv/bin/python scripts/seed.py
+        python scripts/seed.py
     echo "Ready at $(output ApiUrl)"
     ;;
 down)
