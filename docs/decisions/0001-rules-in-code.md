@@ -10,4 +10,4 @@ The model can ask for a refund. A plain function decides.
 
 The policy is still in the prompt, so the model can explain it to people. It just isn't what keeps the money safe.
 
-**What it costs:** the policy is written twice. `CLAUDE.md` says to change both in the same commit.
+**What it costs:** the policy is written twice. [Working on the code](../../CONTRIBUTING.md) says to change both in the same commit.
