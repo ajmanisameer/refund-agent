@@ -120,4 +120,4 @@ scripts/aws.sh down    # deletes everything
 - The payment provider is a pretend one. No real money moves.
 - 28 messages can catch a broken rule. They can't tell you how a model does with real customers.
 
-New to the words used here? See the [glossary](GLOSSARY.md).
+New to the words used here? See the [glossary](GLOSSARY.md). Changing something? See [working on the code](docs/contributing.md).

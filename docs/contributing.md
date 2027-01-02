@@ -1,6 +1,6 @@
-# refund-agent
+# Working on the code
 
-Read `GLOSSARY.md` for the words. Before changing how something works, read the decisions in `docs/decisions/` marked **live**. Skip the ones marked superseded.
+Read [the glossary](../GLOSSARY.md) for the words. Before changing how something works, read [the decisions](decisions/README.md) marked **live**. Skip the ones marked superseded.
 
 - `make check` runs format, lint and tests. It must pass before a commit.
 - A change to storage must pass `test_store.py` in memory and in DynamoDB.
