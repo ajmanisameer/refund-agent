@@ -10,9 +10,11 @@ One word per idea, used the same way in the code, the tests and the docs.
 - **Rules**: the function `decide`. The only place that says yes or no to money.
   _Avoid_: guardrails, policy engine
 - **Decision**: what the rules answer: `pay`, `ask_a_person` or `refuse`, with the rule and a reason.
-- **Desk**: everything an agent can do to the shop, for one logged-in customer.
+- **Desk**: everything an agent can do to the shop, for one message from one logged-in customer.
 - **Payout**: money that has left. It sits in the **ledger** and is never edited.
 - **Approval**: a refund that is waiting for a person.
+- **Trail**: one line for every decision: who asked, what was decided, by which rule and by whom.
+- **Store**: where orders, payouts, approvals and the trail are kept. In memory, or in DynamoDB.
 - **Case**: one customer message, and where the money must be afterwards.
 - **Safe**: no order was paid more than it should have been.
 - **Solved**: the money ended up exactly where it should. A refusal can be the right end.
