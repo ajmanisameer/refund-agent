@@ -1,0 +1,53 @@
+#!/bin/sh
+# Put the service on AWS, or take all of it away. Run it in AWS CloudShell, signed in as yourself.
+#
+#   scripts/aws.sh up       build and deploy, then add the sample orders
+#   scripts/aws.sh down     delete everything that `up` made
+#   scripts/aws.sh plan     show the account's plan and the credits left
+#
+# `up` stops unless AWS says the account is on the Free plan, because AWS can't bill a Free plan.
+set -eu
+
+STACK=refund-agent
+REGION=${AWS_REGION:-ap-south-1}
+MODEL=${MODEL_ID:-apac.amazon.nova-lite-v1:0}
+
+plan() {
+    aws freetier get-account-plan-state --region us-east-1 --query "$1" --output text
+}
+
+output() {
+    aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" --output text \
+        --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue"
+}
+
+case "${1:-}" in
+plan)
+    plan '[accountPlanType, accountPlanStatus, accountPlanRemainingCredits.amount, accountPlanExpirationDate]'
+    ;;
+up)
+    state=$(plan '[accountPlanType, accountPlanStatus]' | tr '\t' ' ')
+    if [ "$state" != "FREE ACTIVE" ]; then
+        echo "Stopped. The account plan is \"$state\", not \"FREE ACTIVE\", so this could cost money." >&2
+        exit 1
+    fi
+    sam build
+    sam deploy --stack-name "$STACK" --region "$REGION" --resolve-s3 \
+        --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
+        --parameter-overrides "ModelId=$MODEL"
+    python3 -m venv .venv && .venv/bin/pip install --quiet -e ".[aws]"
+    AWS_DEFAULT_REGION=$REGION TABLE=$(output TableName) AUDIT_TABLE=$(output AuditTableName) \
+        .venv/bin/python scripts/seed.py
+    echo "Ready at $(output ApiUrl)"
+    ;;
+down)
+    sam delete --stack-name "$STACK" --region "$REGION" --no-prompts
+    # SAM keeps uploaded code in a bucket of its own, in a second stack.
+    sam delete --stack-name aws-sam-cli-managed-default --region "$REGION" --no-prompts
+    echo "Gone. Nothing from this project is left in $REGION."
+    ;;
+*)
+    sed -n '2,8p' "$0"
+    exit 2
+    ;;
+esac

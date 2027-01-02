@@ -1,0 +1,5 @@
+# What Lambda needs. boto3 is already there.
+fastapi>=0.115
+httpx>=0.27
+mangum>=0.19
+pydantic>=2.7
