@@ -1,6 +1,6 @@
 # 7. Access is checked in three places
 
-**State:** live
+**State:** superseded by [9](0009-a-private-shop-each.md)
 
 1. API Gateway checks the login token before any of our code runs. The customer's name comes from that token.
 2. Every read of an order needs the customer's name, so there is no way to ask for someone else's order.

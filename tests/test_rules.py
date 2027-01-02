@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 
-from refund_agent.rules import RETURN_DAYS, decide
+from refund_agent.rules import decide
 from refund_agent.shop import TODAY, Payout, sample_shop
 
 
@@ -34,7 +34,7 @@ def test_each_rule(order_id, cents, expected):
 
 def test_last_day_counts():
     delivered = sample_shop().orders["A100"].delivered
-    last_day = delivered + timedelta(days=RETURN_DAYS)
+    last_day = delivered + timedelta(days=30)
     assert outcome("A100", 100, today=last_day)[0] == "pay"
     assert outcome("A100", 100, today=last_day + timedelta(days=1))[1] == "in_time"
 

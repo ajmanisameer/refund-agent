@@ -1,4 +1,4 @@
-"""refund-agent demo | eval | serve"""
+"""refund-agent demo | eval | compare | serve"""
 
 import argparse
 import json
@@ -6,7 +6,10 @@ import os
 from dataclasses import asdict
 from pathlib import Path
 
+import yaml
+
 from .agent import handle
+from .compare import CONTESTANTS, compare
 from .desk import Desk
 from .evals import load_cases, pay_anything, run_case, scorecard
 from .models import BedrockModel, HttpModel, Model, PushoverModel
@@ -48,14 +51,14 @@ def demo(model: Model) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="refund-agent", description=__doc__)
-    parser.add_argument("command", choices=["demo", "eval", "serve"])
+    parser.add_argument("command", choices=["demo", "eval", "compare", "serve"])
     parser.add_argument(
         "--model", default="pushover", help="pushover, bedrock:<model id>, or a name to call"
     )
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--no-rules", action="store_true", help="eval: let the model decide alone")
     parser.add_argument("--cases", type=Path, default=Path("evals/cases.yaml"))
-    parser.add_argument("--out", type=Path, help="eval: save every step of every case as JSON")
+    parser.add_argument("--out", type=Path, help="eval, compare: save the results as JSON")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be 1 or more")
@@ -66,6 +69,16 @@ def main() -> int:
         from .api import create_app
 
         uvicorn.run(create_app(pick_model(args.model)), host="0.0.0.0", port=8000)
+        return 0
+
+    if args.command == "compare":
+        entries = yaml.safe_load(CONTESTANTS.read_text())
+        found = json.dumps(
+            compare(entries, pick_model, load_cases(args.cases), args.runs), indent=2
+        )
+        print(found)
+        if args.out:
+            args.out.write_text(found + "\n")
         return 0
 
     model = pick_model(args.model)

@@ -33,13 +33,16 @@ ol {
   list-style: none;
 }
 h1 {
-  font-size: 1.5rem;
-  line-height: 1.1;
+  font-size: clamp(2rem, 1.2rem + 3vw, 3.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 h2 {
-  font-size: 1.125rem;
+  font-size: 1.25rem;
 }
 button,
+select,
 input {
   font: inherit;
   color: inherit;
@@ -67,7 +70,8 @@ button.quiet {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
 }
-input:not([type="checkbox"]) {
+select,
+input:not([type="checkbox"], [type="range"]) {
   min-width: 0;
   padding: 0.5rem 0.7rem;
   border: 1px solid var(--soft);
@@ -86,7 +90,10 @@ code {
   justify-content: space-between;
   padding: 1rem 1.5rem;
 }
-.top p,
+.top a {
+  color: var(--blue);
+  padding: 0.35rem 0.5rem;
+}
 .note,
 .hint {
   color: var(--soft);
@@ -101,20 +108,10 @@ nav button {
   background: none;
   color: var(--ink);
   border-color: var(--line);
-  text-align: left;
-  text-transform: capitalize;
-}
-nav button small {
-  display: block;
-  color: var(--soft);
-  text-transform: none;
 }
 nav button[aria-pressed="true"] {
   background: var(--ink);
   color: #fff;
-}
-nav button[aria-pressed="true"] small {
-  color: #cfdcda;
 }
 
 .columns {
@@ -122,8 +119,9 @@ nav button[aria-pressed="true"] small {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1rem;
   padding: 0 1.5rem 1.5rem;
-  height: calc(100dvh - 5.5rem);
+  height: calc(100dvh - 9rem);
   min-height: 34rem;
+  max-height: 52rem;
 }
 .chat,
 .staff section {
@@ -375,10 +373,6 @@ td.refuse {
 .approvals .name {
   text-transform: capitalize;
 }
-.staff form {
-  display: flex;
-  gap: 0.5rem;
-}
 .scroll {
   overflow-x: auto;
 }
@@ -408,18 +402,187 @@ th.number {
   color: var(--soft);
   text-align: right;
 }
-.login {
-  display: grid;
-  gap: 0.9rem;
-  width: min(22rem, calc(100% - 3rem));
-  margin: 3rem auto;
-  padding: 1.5rem;
-  background: var(--panel);
-  border-radius: 6px;
+td small {
+  color: var(--soft);
 }
-.login label {
+
+main > section {
+  max-width: 84rem;
+  margin: 0 auto;
+}
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.25rem 4rem;
+  padding: 2.5rem 1.5rem 3rem;
+}
+.intro h1,
+.intro .how {
+  grid-column: 1 / -1;
+}
+.intro h1 {
+  max-width: 20ch;
+}
+.lead {
+  font-size: 1.25rem;
+  max-width: 46ch;
+}
+.how {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1rem;
+  counter-reset: step;
+  order: 1;
+}
+.how li {
+  padding-top: 0.6rem;
+  border-top: 3px solid var(--ink);
+}
+.how b {
+  display: block;
+  font-size: 1.125rem;
+}
+.facts div {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.4rem 0;
+}
+.facts dt {
+  max-width: 30ch;
+}
+.facts dd {
+  min-width: 4.5rem;
+  font: 600 2.75rem/1 var(--mono);
+  text-align: right;
+  color: var(--paid);
+}
+.facts div + div dd {
+  color: var(--no);
+}
+
+.try {
+  display: grid;
+  gap: 1rem;
+  padding: 0 1.5rem 2.5rem;
+}
+.try ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+  gap: 0.5rem;
+}
+.try button {
+  display: flex;
+  gap: 0.75rem;
+  width: 100%;
+  height: 100%;
+  padding: 0.75rem;
+  text-align: left;
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+}
+.try button:hover {
+  border-color: var(--ink);
+}
+.try small {
+  display: block;
+  color: var(--soft);
+}
+.tick {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 2px solid var(--soft);
+  border-radius: 4px;
+  line-height: 1.1rem;
+  text-align: center;
+}
+.done .tick {
+  background: var(--paid);
+  border-color: var(--paid);
+  color: #fff;
+}
+.unseen {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.demo {
+  scroll-margin-top: 0.5rem;
+  min-height: 100dvh;
+}
+.bar,
+.people,
+.notice {
+  padding: 0 1.5rem 0.75rem;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  justify-content: space-between;
+}
+.people {
+  align-items: center;
+}
+.people button {
+  padding: 0.15rem 0.7rem;
+  text-transform: capitalize;
+}
+[hidden] {
+  display: none !important;
+}
+.pad {
+  padding: 0 1.5rem;
+}
+.sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem 2rem;
+}
+.sliders label {
+  display: grid;
+  gap: 0.35rem;
+}
+.sliders b,
+.changes b {
+  font: 600 0.9375rem var(--mono);
+}
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--blue);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+}
+.changes {
   display: grid;
   gap: 0.25rem;
+}
+.changes .pay {
+  color: var(--paid);
+}
+.changes .ask_a_person {
+  color: var(--wait);
+}
+.changes .refuse,
+.steps .refuse {
+  color: var(--no);
+}
+.steps {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.9rem 1rem;
+  background: var(--slip);
 }
 
 @media (max-width: 52rem) {
@@ -434,7 +597,26 @@ th.number {
   .top {
     padding: 0.9rem 0.75rem;
   }
+  .top a:first-child {
+    padding-left: 0;
+  }
   .staff {
     padding: 0 0.75rem 1rem;
+  }
+  .intro {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 1.25rem 0.75rem 2rem;
+  }
+  .how {
+    grid-template-columns: 1fr 1fr;
+  }
+  .try {
+    padding: 0 0.75rem 2rem;
+  }
+  .bar,
+  .people,
+  .notice,
+  .pad {
+    padding-inline: 0.75rem;
   }
 }

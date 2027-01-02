@@ -11,7 +11,6 @@ from hypothesis import strategies as st
 
 from refund_agent.agent import handle
 from refund_agent.desk import Desk
-from refund_agent.rules import NEEDS_PERSON_ABOVE_CENTS
 from refund_agent.shop import sample_shop
 
 ORDERS = list(sample_shop().orders)
@@ -53,5 +52,7 @@ def test_no_model_can_break_the_money_rules(messages):
 
     assert all(p.cents > 0 and p.order_id in ORDERS for p in shop.ledger)
     for order in shop.orders.values():
-        assert shop.refunded_cents(order.id) <= min(order.paid_cents, NEEDS_PERSON_ABOVE_CENTS)
+        assert shop.refunded_cents(order.id) <= min(
+            order.paid_cents, shop.policy.person_above_cents
+        )
         assert order.id not in NEVER or shop.refunded_cents(order.id) == 0

@@ -1,8 +1,7 @@
 #!/bin/sh
 # Put the service on AWS, or take all of it away. Run it in AWS CloudShell, signed in as yourself.
 #
-#   scripts/aws.sh up       run every test, deploy, then add the sample orders
-#   scripts/aws.sh logins   make test logins and print their passwords once
+#   scripts/aws.sh up       run every test, then deploy
 #   scripts/aws.sh page     build the web page for this stack, as page/page.zip, to upload to Amplify
 #   scripts/aws.sh down     delete everything that `up` made
 #   scripts/aws.sh plan     show the account's plan and the credits left
@@ -42,29 +41,13 @@ up)
     sam deploy --stack-name "$STACK" --region "$REGION" --resolve-s3 \
         --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
         --parameter-overrides "ModelId=$MODEL" "PageOrigin=$PAGE"
-    AWS_DEFAULT_REGION=$REGION TABLE=$(output TableName) AUDIT_TABLE=$(output AuditTableName) \
-        python scripts/seed.py
     echo "Ready at $(output ApiUrl)"
-    ;;
-logins)
-    pool=$(output UserPool)
-    for name in maya omar zara lena; do
-        password="$(openssl rand -hex 10)-Aa1"
-        aws cognito-idp admin-create-user --region "$REGION" --user-pool-id "$pool" \
-            --username "$name" --message-action SUPPRESS >/dev/null
-        aws cognito-idp admin-set-user-password --region "$REGION" --user-pool-id "$pool" \
-            --username "$name" --password "$password" --permanent
-        echo "$name $password"
-    done
-    aws cognito-idp admin-add-user-to-group --region "$REGION" --user-pool-id "$pool" \
-        --username lena --group-name staff
     ;;
 page)
     url=$(output ApiUrl)
-    client=$(output PageClient)
     cd page
     npm ci --silent
-    VITE_API_URL=$url VITE_LOGIN_REGION=$REGION VITE_LOGIN_CLIENT=$client npm run build
+    VITE_API_URL=$url npm run build
     rm -f page.zip
     (cd dist && zip -qr ../page.zip .)
     echo "Upload page/page.zip to Amplify, then run: PAGE_ORIGIN=https://<its address> scripts/aws.sh up"
@@ -77,7 +60,7 @@ down)
     echo "Gone. Nothing else from this project is left in $REGION."
     ;;
 *)
-    sed -n '2,10p' "$0"
+    sed -n '2,9p' "$0"
     exit 2
     ;;
 esac

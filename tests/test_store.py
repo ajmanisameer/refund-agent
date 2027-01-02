@@ -8,8 +8,9 @@ import pytest
 
 from refund_agent.desk import Busy, Desk, answer
 from refund_agent.evals import pay_anything
+from refund_agent.payments import Stopped, send
 from refund_agent.rules import decide
-from refund_agent.shop import TODAY, Entry, Order, Stale
+from refund_agent.shop import TODAY, Entry, Order, Policy, Stale
 
 
 def refunded(store, order_id, customer="maya"):
@@ -123,9 +124,33 @@ def test_another_customers_order_is_not_even_loaded(store):
     assert store.look("maya", "B200").orders == {}
 
 
-def test_messages_are_counted_per_customer_and_day(store):
-    assert [store.count_message("maya", TODAY) for _ in range(3)] == [1, 2, 3]
-    assert store.count_message("omar", TODAY) == 1
+def test_the_provider_keeps_the_first_amount_it_was_given(store):
+    Desk(store, "maya", request_id="m1").request_refund("A100", 1_000)
+    assert [store.provider_pay("m1:A100", cents) for cents in (1_000, 9_999)] == [True, False]
+    assert [p["provider_cents"] for p in store.payments()] == [1_000]
+
+
+def test_a_worker_that_stops_halfway_pays_once_when_it_comes_back(store):
+    Desk(store, "maya").request_refund("A100", 1_000)
+    (payment,) = store.payments()
+    todo = payment["customer"], payment["id"], payment["cents"]
+    store.plan_break()
+    with pytest.raises(Stopped):
+        send(store, *todo)
+    (halfway,) = store.payments()
+    assert (halfway["state"], halfway["provider_cents"]) == ("due", 1_000)
+
+    send(store, *todo)
+    (done,) = store.payments()
+    assert (done["state"], done["provider_cents"]) == ("sent", 1_000)
+    assert "already" in done["notes"][-2]
+
+
+def test_new_rules_apply_to_the_next_refund_and_leave_a_line(store):
+    entry = Entry("everyone", "rules", 2_000, "rules_changed", "return_days=5", "lena", "-")
+    store.change_policy(Policy(return_days=12, person_above_cents=2_000), entry)
+    assert Desk(store, "maya").request_refund("A100", 4_500).outcome == "ask_a_person"
+    assert [e.decided_by for e in store.trail("everyone")] == ["lena"]
 
 
 def test_dynamodb_refuses_bad_money_even_with_the_rules_removed(dynamo):

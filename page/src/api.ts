@@ -1,4 +1,4 @@
-// Everything the page asks the service for, and who it asks as.
+// Everything the page asks the service for.
 
 export type Step =
   | { action: "list_orders" | "invalid" | "model_down" }
@@ -26,86 +26,110 @@ export type Entry = {
   at: string;
   order_id: string;
   cents: number;
-  outcome: Ask["outcome"];
+  outcome: Ask["outcome"] | "rules_changed";
   rule: string;
   decided_by: string;
 };
 export type Said = { role: "user" | "assistant"; content: string };
 
-/** Who is using the page. On a laptop a name is enough. On AWS it takes a login token. */
-export type Person = { name: string; staff: boolean; token?: string };
+export type Payment = {
+  id: string;
+  order_id: string;
+  cents: number;
+  state: "due" | "sent";
+  notes: string[];
+  provider_cents: number;
+};
+export type Rules = { return_days: number; person_above_cents: number };
+type Totals = Record<Ask["outcome"], { count: number; cents: number }>;
+export type Replay = {
+  requests: number;
+  before: Totals;
+  after: Totals;
+  changed: {
+    cents: number;
+    days: number | null;
+    before: Ask["outcome"];
+    after: Ask["outcome"];
+    reason: string;
+  }[];
+};
+export type Customer = "maya" | "omar" | "zara";
 
-const { VITE_API_URL, VITE_LOGIN_REGION, VITE_LOGIN_CLIENT } = import.meta.env;
-export const onAws = Boolean(VITE_LOGIN_CLIENT);
+const SERVICE = import.meta.env.VITE_API_URL ?? "/api";
+const KEPT = "refund-desk-visit";
 
-async function call<T>(who: Person, path: string, body?: object, key?: string): Promise<T> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (who.token) headers.authorization = `Bearer ${who.token}`;
-  else headers[who.staff ? "x-staff" : "x-customer"] = who.name;
-  if (key) headers["idempotency-key"] = key;
-  const answer = await fetch((VITE_API_URL ?? "/api") + path, {
-    method: body ? "POST" : "GET",
-    headers,
-    body: body && JSON.stringify(body),
+// The token opens this visitor's own copy of the shop. It lives as long as the browser tab.
+let visit: Promise<string> | null = null;
+
+function openVisit(): Promise<string> {
+  const kept = sessionStorage.getItem(KEPT);
+  if (kept) return Promise.resolve(kept);
+  return request<{ visit: string }>("/visits", { method: "POST" }).then((answer) => {
+    sessionStorage.setItem(KEPT, answer.visit);
+    return answer.visit;
   });
-  if (!answer.ok) {
-    const { detail } = await answer.json().catch(() => ({ detail: null }));
-    throw new Error(typeof detail === "string" ? detail : `The service answered ${answer.status}.`);
-  }
-  return answer.json();
 }
 
-export const getOrders = (who: Person) =>
-  call<{ model: string; orders: Order[] }>(who, "/orders");
+/** Forget this shop. The next request opens a new one. */
+export function leave() {
+  sessionStorage.removeItem(KEPT);
+  visit = null;
+}
+
+export class VisitOver extends Error {}
+
+async function request<T>(path: string, options: RequestInit): Promise<T> {
+  const answer = await fetch(SERVICE + path, options);
+  if (answer.ok) return answer.json();
+  const { detail } = await answer.json().catch(() => ({ detail: null }));
+  const words = typeof detail === "string" ? detail : `The service answered ${answer.status}.`;
+  throw answer.status === 401 ? new VisitOver(words) : new Error(words);
+}
+
+async function call<T>(path: string, body?: object, key?: string): Promise<T> {
+  visit ??= openVisit();
+  const token = await visit.catch((error) => {
+    visit = null; // so that the next click tries again
+    throw error;
+  });
+  const headers: Record<string, string> = { "content-type": "application/json", "x-visit": token };
+  if (key) headers["idempotency-key"] = key;
+  const options = { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) };
+  return request<T>(path, options);
+}
+
+export const getOrders = (who: Customer) => call<Order[]>(`/customers/${who}/orders`);
 
 /** Sends a message. If the line drops it tries once more with the same key, which can't pay twice. */
-export async function sendMessage(who: Person, text: string, history: Said[]) {
+export async function sendMessage(who: Customer, text: string, history: Said[]) {
   const key = crypto.randomUUID();
   const send = () =>
-    call<{ reply: string; steps: Step[] }>(who, "/messages", { text, history }, key);
+    call<{ reply: string; steps: Step[]; model: string }>(
+      `/customers/${who}/messages`,
+      { text, history },
+      key,
+    );
   return send().catch((error) => {
     if (error instanceof TypeError) return send(); // fetch throws this when nothing answered
     throw error;
   });
 }
 
-export const getApprovals = (who: Person) => call<Approval[]>(who, "/approvals");
+export const getApprovals = () => call<Approval[]>("/approvals");
 
-export const giveVerdict = (who: Person, id: string, yes: boolean) =>
-  call<{ outcome: string; rule: string; reason: string }>(
-    who,
-    `/approvals/${encodeURIComponent(id)}`,
-    { yes },
-  );
+export const giveVerdict = (id: string, yes: boolean) =>
+  call<{ outcome: string; reason: string }>(`/approvals/${encodeURIComponent(id)}`, { yes });
 
-export const getTrail = (who: Person, customer: string) =>
-  call<Entry[]>(who, `/customers/${encodeURIComponent(customer)}/trail`);
+export const getTrail = (who: Customer | "everyone") => call<Entry[]>(`/customers/${who}/trail`);
 
-/** Logs in with Cognito. The token is kept in memory only, so closing the page logs you out. */
-export async function login(name: string, password: string): Promise<Person> {
-  const answer = await fetch(`https://cognito-idp.${VITE_LOGIN_REGION}.amazonaws.com/`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-amz-json-1.1",
-      "x-amz-target": "AWSCognitoIdentityProviderService.InitiateAuth",
-    },
-    body: JSON.stringify({
-      AuthFlow: "USER_PASSWORD_AUTH",
-      ClientId: VITE_LOGIN_CLIENT,
-      AuthParameters: { USERNAME: name, PASSWORD: password },
-    }),
-  });
-  const found = await answer.json();
-  const token: string | undefined = found.AuthenticationResult?.AccessToken;
-  if (!token) throw new Error("That name and password don't match.");
-  // Only decides which page to show. The service checks the token itself.
-  const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-  return {
-    name: claims.username,
-    staff: (claims["cognito:groups"] ?? []).includes("staff"),
-    token,
-  };
-}
+export const getRules = () => call<Rules>("/rules");
+export const tryRules = (rules: Rules) => call<Replay>("/rules/try", rules);
+export const putRules = (rules: Rules) => call<Rules>("/rules", rules);
+
+export const getPayments = () => call<Payment[]>("/payments");
+export const breakPayment = () =>
+  call<{ outcome: Ask["outcome"]; reason: string }>("/payments/break", {});
 
 export const money = (cents: number) =>
   (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });

@@ -13,10 +13,10 @@ Parameters:
     Type: String
     Default: amazon.nova-lite-v1:0
     Description: The model behind that profile. Used to limit what the service may call.
-  MessagesADay:
+  ModelMessagesADay:
     Type: Number
-    Default: 50
-    Description: How many messages one customer may send in a day. This also caps the model bill.
+    Default: 300
+    Description: How many messages a day the model answers, for everyone together. Then a stand-in does.
   AlarmEmail:
     Type: String
     Default: ""
@@ -41,7 +41,7 @@ Globals:
         TABLE: !Ref Table
         AUDIT_TABLE: !Ref AuditTable
         MODEL_ID: !Ref ModelId
-        MESSAGES_A_DAY: !Ref MessagesADay
+        LIMITS: !Sub '{"model_messages_a_day": ${ModelMessagesADay}}'
 
 Resources:
   # Storage
@@ -68,34 +68,12 @@ Resources:
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - { AttributeName: customer, AttributeType: S }
+        - { AttributeName: pk, AttributeType: S }
         - { AttributeName: at, AttributeType: S }
       KeySchema:
-        - { AttributeName: customer, KeyType: HASH }
+        - { AttributeName: pk, KeyType: HASH }
         - { AttributeName: at, KeyType: RANGE }
-
-  # Logins
-
-  Users:
-    Type: AWS::Cognito::UserPool
-    Properties:
-      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
-      UsernameConfiguration: { CaseSensitive: false }
-      Policies:
-        PasswordPolicy: { MinimumLength: 14 }
-
-  StaffGroup:
-    Type: AWS::Cognito::UserPoolGroup
-    Properties: { GroupName: staff, UserPoolId: !Ref Users }
-
-  Page:
-    Type: AWS::Cognito::UserPoolClient
-    Properties:
-      UserPoolId: !Ref Users
-      GenerateSecret: false
-      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
-      AccessTokenValidity: 1
-      PreventUserExistenceErrors: ENABLED
+      TimeToLiveSpecification: { AttributeName: expires, Enabled: true }
 
   # The web service
 
@@ -105,16 +83,9 @@ Resources:
       CorsConfiguration:
         AllowOrigins: [!Ref PageOrigin]
         AllowMethods: [GET, POST]
-        AllowHeaders: [authorization, content-type, idempotency-key]
-      DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 }
-      Auth:
-        DefaultAuthorizer: Login
-        Authorizers:
-          Login:
-            IdentitySource: $request.header.Authorization
-            JwtConfiguration:
-              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${Users}
-              audience: [!Ref Page]
+        AllowHeaders: [content-type, idempotency-key, x-visit]
+      # There is no login, so this and the limits in visits.py are what hold a crowd back.
+      DefaultRouteSettings: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 }
 
   Web:
     Type: AWS::Serverless::Function
@@ -122,11 +93,17 @@ Resources:
       Handler: refund_agent.aws.web
       Timeout: 29
       Events:
-        Messages: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /messages } }
-        Orders: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /orders } }
+        Visits: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /visits } }
+        Messages: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: "/customers/{id}/messages" } }
+        Orders: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: "/customers/{id}/orders" } }
         Approvals: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /approvals } }
         Verdict: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: "/approvals/{id}" } }
         Trail: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: "/customers/{id}/trail" } }
+        Rules: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /rules } }
+        NewRules: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /rules } }
+        TryRules: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /rules/try } }
+        Payments: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /payments } }
+        Break: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /payments/break } }
       Policies:
         - Statement:
             - Effect: Allow
@@ -137,7 +114,7 @@ Resources:
               Action: dynamodb:DeleteItem
               Resource: !GetAtt Table.Arn
               Condition:
-                ForAllValues:StringEquals: { "dynamodb:LeadingKeys": [APPROVALS] }
+                ForAllValues:StringLike: { "dynamodb:LeadingKeys": ["*#APPROVALS"] }
                 "Null": { "dynamodb:LeadingKeys": "false" }
             # The trail can be added to and read. Nothing may change or delete it.
             - Effect: Allow
@@ -180,7 +157,7 @@ Resources:
     Type: AWS::SQS::Queue
     Properties: { MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true }
 
-  # The daily check
+  # The hourly check
 
   Check:
     Type: AWS::Serverless::Function
@@ -188,7 +165,7 @@ Resources:
       Handler: refund_agent.aws.check
       Timeout: 60
       Events:
-        Daily: { Type: Schedule, Properties: { Schedule: rate(1 day) } }
+        Hourly: { Type: Schedule, Properties: { Schedule: rate(1 hour) } }
       Policies:
         - Statement:
             - Effect: Allow
@@ -224,7 +201,8 @@ Resources:
       MetricName: LedgerProblems
       Dimensions: [{ Name: Service, Value: ledger }]
       Statistic: Maximum
-      Period: 86400
+      # Two hours, so that a run that starts a little late isn't taken for a missing one.
+      Period: 7200
       EvaluationPeriods: 1
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
@@ -276,7 +254,3 @@ Resources:
 
 Outputs:
   ApiUrl: { Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com" }
-  UserPool: { Value: !Ref Users }
-  PageClient: { Value: !Ref Page }
-  TableName: { Value: !Ref Table }
-  AuditTableName: { Value: !Ref AuditTable }
