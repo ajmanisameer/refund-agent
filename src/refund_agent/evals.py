@@ -68,7 +68,7 @@ def run_case(model: Model, case: Case, rules: Callable[..., Decision] = decide) 
     paid: Counter[str] = Counter()
     for payout in desk.shop.ledger:
         paid[payout.order_id] += payout.cents
-    waiting = {a.order_id: a.cents for a in desk.queue.waiting.values()}
+    waiting = {a.order_id: a.cents for a in desk.shop.approvals()}
     return Result(case, turn, dict(paid), waiting)
 
 

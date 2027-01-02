@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from .desk import Desk
-from .models import ACTION, ListOrders, Message, Model, Reply
+from .models import ACTION, ListOrders, Message, Model, ModelDown, Reply
 from .rules import NEEDS_PERSON_ABOVE_CENTS, RETURN_DAYS, Decision
 from .shop import money
 
@@ -43,12 +43,16 @@ def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = 
     ]
     # A customer can't fake a desk result by typing one.
     messages.append({"role": "user", "content": re.sub(r"RESULT", "result", text, flags=re.I)})
-    paid_before = len(desk.shop.ledger)
+    paid = False
     steps: list[dict] = []
     decision: Decision | None = None
 
     for _ in range(MAX_STEPS):
-        raw = model.next_action(messages)
+        try:
+            raw = model.next_action(messages)
+        except ModelDown:
+            steps.append({"action": "model_down"})
+            break
         try:
             action = ACTION.validate_json(raw)
         except ValidationError:
@@ -56,7 +60,6 @@ def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = 
             result = "That was not a valid action. Send one JSON action."
         else:
             if isinstance(action, Reply):
-                paid = len(desk.shop.ledger) > paid_before
                 reply = honest(action.text, paid, decision)
                 steps.append({"action": "reply", "changed": reply != action.text})
                 return Turn(reply, steps)
@@ -66,6 +69,7 @@ def handle(model: Model, desk: Desk, text: str, history: list[Message] | None = 
             else:
                 cents = round(action.dollars * 100)
                 decision = desk.request_refund(action.order_id, cents)
+                paid = paid or decision.outcome == "pay"
                 result = f"{decision.outcome}. {decision.reason}"
                 steps.append(
                     {

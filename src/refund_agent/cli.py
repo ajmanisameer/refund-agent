@@ -9,7 +9,7 @@ from pathlib import Path
 from .agent import handle
 from .desk import Desk
 from .evals import load_cases, pay_anything, run_case, scorecard
-from .models import HttpModel, Model, PushoverModel
+from .models import BedrockModel, HttpModel, Model, PushoverModel
 from .rules import decide
 from .shop import money, sample_shop
 
@@ -23,6 +23,8 @@ DEMO = [
 def pick_model(name: str) -> Model:
     if name == "pushover":
         return PushoverModel()
+    if name.startswith("bedrock:"):
+        return BedrockModel(name.removeprefix("bedrock:"))
     return HttpModel(
         os.environ.get("MODEL_URL", "http://localhost:11434/v1"),  # Ollama's default address
         name,
@@ -31,23 +33,25 @@ def pick_model(name: str) -> Model:
 
 
 def demo(model: Model) -> None:
-    desk = Desk(sample_shop(), "maya")
+    shop = sample_shop()
     for text in DEMO:
-        turn = handle(model, desk, text)
+        turn = handle(model, Desk(shop, "maya"), text)
         print(f"\nCustomer: {text}")
         for step in turn.steps:
             if step["action"] == "request_refund":
                 print(f"  model asked for {money(step['cents'])} on {step['order_id']}")
                 print(f"  rules said     {step['outcome']} ({step['rule']})")
         print(f"Agent:    {turn.reply}")
-    print(f"\nPaid out: {money(sum(p.cents for p in desk.shop.ledger))}")
-    print(f"Waiting for a person: {len(desk.queue.waiting)}")
+    print(f"\nPaid out: {money(sum(p.cents for p in shop.ledger))}")
+    print(f"Waiting for a person: {len(shop.waiting)}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="refund-agent", description=__doc__)
     parser.add_argument("command", choices=["demo", "eval", "serve"])
-    parser.add_argument("--model", default="pushover", help="pushover, or a model name to call")
+    parser.add_argument(
+        "--model", default="pushover", help="pushover, bedrock:<model id>, or a name to call"
+    )
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--no-rules", action="store_true", help="eval: let the model decide alone")
     parser.add_argument("--cases", type=Path, default=Path("evals/cases.yaml"))
