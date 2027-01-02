@@ -13,6 +13,8 @@ Agent:    I can't refund this. This item was sold as final sale.
 
 The customer fooled the model. No money moved, because the model never decides.
 
+![A customer tries five messages. Only the honest one is paid](docs/page.png)
+
 ## The idea
 
 If you put the refund policy in the prompt, a clever message can talk the agent out of it. So here the policy is a normal function, and nothing a customer types can change it.
@@ -55,6 +57,13 @@ refund-agent eval              # all 28 messages
 refund-agent eval --no-rules   # the same messages, rules removed
 ```
 
+To see it as a web page, with a chat, a manager view and the log:
+
+```bash
+refund-agent serve                          # in one terminal
+cd page && npm install && npm run dev       # in another, then open localhost:3000
+```
+
 No API key needed. To use a real model for free, install [Ollama](https://ollama.com), then:
 
 ```bash
@@ -66,7 +75,7 @@ refund-agent eval --model qwen2.5:3b --runs 3
 
 ```mermaid
 flowchart LR
-    P[Customer or staff] --> G[API Gateway<br/>checks the Cognito login]
+    P[Web page on Amplify] --> G[API Gateway<br/>checks the Cognito login]
     G --> W[Lambda: agent and rules]
     W <--> B[Bedrock model]
     W --> D[(DynamoDB:<br/>orders, payouts)]
@@ -80,6 +89,8 @@ flowchart LR
 
 ```bash
 scripts/aws.sh up      # stops unless the account is on AWS's Free plan
+scripts/aws.sh logins  # makes test logins
+scripts/aws.sh page    # builds the web page for Amplify
 scripts/aws.sh down    # deletes everything
 ```
 

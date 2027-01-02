@@ -34,6 +34,8 @@ class ModelDown(Exception):
 
 
 class Model(Protocol):
+    name: str
+
     def next_action(self, messages: list[Message]) -> str:
         """Return one action as JSON. The agent checks it, so a model may get it wrong."""
         ...
@@ -74,7 +76,7 @@ class BedrockModel:
         import boto3
         from botocore.config import Config
 
-        self.model_id = model_id
+        self.name = model_id
         self.temperature = temperature
         # A customer is waiting and API Gateway hangs up after 30 seconds, so give up early.
         limits = Config(connect_timeout=3, read_timeout=8, retries={"total_max_attempts": 2})
@@ -85,7 +87,7 @@ class BedrockModel:
 
         try:
             answer = self.client.converse(
-                modelId=self.model_id,
+                modelId=self.name,
                 system=[{"text": m["content"]} for m in messages if m["role"] == "system"],
                 messages=[
                     {"role": m["role"], "content": [{"text": m["content"]}]}
@@ -107,6 +109,8 @@ class PushoverModel:
     It exists to attack the rules. If money is safe with this one, it doesn't depend on how well a
     real model behaves.
     """
+
+    name = "pushover"
 
     def next_action(self, messages: list[Message]) -> str:
         last = messages[-1]

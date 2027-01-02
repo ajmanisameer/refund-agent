@@ -12,11 +12,14 @@ The short version: the model can only ask. Plain code decides, one transaction w
 6. The payment worker picks up the payout and sends it to the provider with its id.
 7. Above $100, step 5 writes an approval instead, and a person on the staff says yes or no. On a yes, the rules run again.
 
+The page is React, built to plain files that Amplify serves. Its "rules off" switch only works out what would have been paid, from what the model asked for. The real rules can't be turned off from anywhere.
+
 ## What can go wrong, and what stops it
 
 | What goes wrong | What stops it |
 | --- | --- |
 | A customer talks the model round | The rules never see the message |
+| A customer makes up the earlier chat | The rules never see that either |
 | The model asks again and again | One payout per order per message |
 | The phone sends the message twice | Same key, same payout id, paid once |
 | Two requests arrive at the same moment | The write only goes through if the order hasn't changed |

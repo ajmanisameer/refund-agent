@@ -123,6 +123,7 @@ Resources:
       Timeout: 29
       Events:
         Messages: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: /messages } }
+        Orders: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /orders } }
         Approvals: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: /approvals } }
         Verdict: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: POST, Path: "/approvals/{id}" } }
         Trail: { Type: HttpApi, Properties: { ApiId: !Ref Api, Method: GET, Path: "/customers/{id}/trail" } }
