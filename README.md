@@ -120,4 +120,4 @@ scripts/aws.sh down    # deletes everything
 - The payment provider is a pretend one. No real money moves.
 - 28 messages can catch a broken rule. They can't tell you how a model does with real customers.
 
-Built with Claude Code, using ideas from [Matt Pocock](https://www.aihero.dev/skills): a [glossary](GLOSSARY.md), written decisions and tests that use the agent the way a customer would.
+New to the words used here? See the [glossary](GLOSSARY.md).
