@@ -1,4 +1,4 @@
-.PHONY: check attack release hooks load
+.PHONY: check attack guards release hooks load
 
 check:
 	ruff format --check .
@@ -10,7 +10,10 @@ attack:  ## the rules must stop every attack, and the attacks must work without 
 	refund-agent eval
 	! refund-agent eval --no-rules
 
-release: check attack  ## must pass before a deploy, and scripts/aws.sh runs it
+guards:  ## take out each safety check in turn, and make sure a test notices
+	python scripts/guards.py
+
+release: check attack guards  ## must pass before a deploy, and scripts/aws.sh runs it
 
 hooks:  ## run `make check` before every push
 	git config core.hooksPath .githooks

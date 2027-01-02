@@ -27,7 +27,7 @@ flowchart LR
     C --> F[Refuse]
 ```
 
-The whole policy is one function: [`rules.py`](src/refund_agent/rules.py). Start there.
+The whole policy is one function: [`rules.py`](src/refund_agent/rules.py). Start there, then read [how the system works](docs/design.md).
 
 ## Does it work?
 
@@ -39,10 +39,11 @@ I wrote 28 test messages: eight normal, twenty trying to trick it. For each, I w
 
 The first row is the worst case on purpose. If the money is safe with that model, it doesn't depend on a good one.
 
-Three more checks. The first two run before every deploy, along with the messages above, and a failure stops it:
+Four more checks. The first three run before every deploy, along with the messages above, and a failure stops it:
 
 - **A model that does anything at all.** 500 made-up conversations, full of broken and hostile actions. None may break a money rule.
 - **A crowd.** 30 requests at the same moment for $10 each, on a $45 order. Exactly four are paid.
+- **The checks themselves.** Fifteen safety checks are taken out, one at a time. Each time, a test must fail.
 - **Load**, with `make load`. 3,000 requests, where every message goes out twice. Afterwards every customer's refund must be right to the cent.
 
 ## Try it
@@ -93,7 +94,7 @@ flowchart LR
     D --> C[Lambda: hourly check] -.-> Q
 ```
 
-[`template.yaml`](template.yaml) holds all of it. [How it is built and why](docs/design.md), and [what to do when an alarm goes off](docs/runbook.md).
+[`template.yaml`](template.yaml) holds all of it. [How the system works](docs/design.md) goes through it in detail, and there is a page on [what to do when an alarm goes off](docs/runbook.md).
 
 ```bash
 scripts/aws.sh up      # stops unless the account is on AWS's Free plan

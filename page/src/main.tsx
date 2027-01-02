@@ -57,7 +57,7 @@ function App() {
         </p>
         <nav aria-label="Links">
           <a href={CODE}>Code</a>
-          <a href={`${CODE}/blob/main/docs/design.md`}>How it is built</a>
+          <a href={`${CODE}/blob/main/docs/design.md`}>How it works</a>
           <a href="https://ajmanisameer.github.io/work">My other work</a>
         </nav>
       </header>
